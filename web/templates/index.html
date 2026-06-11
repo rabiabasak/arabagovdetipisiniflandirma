@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VROOM — Araç Tipi Tahmin</title>
+    <meta name="description" content="EfficientNet-B2 ile araç gövde tipi sınıflandırma — 8 farklı araç tipi anında tanınır.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg1:    #06090f;
+            --bg2:    #0b1729;
+            --bg3:    #0f2442;
+            --pink:   #ff3cac;
+            --purple: #784ba0;
+            --blue:   #2b86c5;
+            --yellow: #ffe347;
+            --green:  #00f5a0;
+            --orange: #ff6b35;
+            --white:  #ffffff;
+            --glass:  rgba(255,255,255,0.07);
+            --glass-b: rgba(255,255,255,0.12);
+        }
+
+        html, body { height: 100%; }
+
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: linear-gradient(135deg, var(--bg1) 0%, var(--bg2) 50%, var(--bg3) 100%);
+            min-height: 100vh;
+            color: #fff;
+            overflow-x: hidden;
+        }
+
+        /* ── Speed lines arka plan ── */
+        .speed-bg {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            overflow: hidden;
+        }
+        .speed-line {
+            position: absolute;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent);
+            animation: speedLine linear infinite;
+        }
+
+        @keyframes speedLine {
+            from { transform: translateX(-100vw); }
+            to   { transform: translateX(100vw); }
+        }
+
+        /* ── Floating shapes ── */
+        .floater {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(80px);
+            pointer-events: none;
+            z-index: 0;
+            animation: floatDrift ease-in-out infinite;
+        }
+        @keyframes floatDrift {
+            0%, 100% { transform: translateY(0) scale(1); }
+            50%       { transform: translateY(-30px) scale(1.05); }
+        }
+
+        /* ── Header ── */
+        header {
+            position: relative;
+            z-index: 10;
+            text-align: center;
+            padding: 36px 24px 20px;
+        }
+
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+
+        .brand-icon {
+            font-size: 2.4rem;
+            animation: wiggle 3s ease-in-out infinite;
+        }
+        @keyframes wiggle {
+            0%, 100% { transform: rotate(0deg); }
+            20%       { transform: rotate(-8deg); }
+            40%       { transform: rotate(8deg); }
+            60%       { transform: rotate(-4deg); }
+            80%       { transform: rotate(4deg); }
+        }
+
+        .brand-name {
+            font-size: 3rem;
+            font-weight: 900;
+            letter-spacing: -2px;
+            background: linear-gradient(135deg, #fff 0%, var(--yellow) 50%, var(--pink) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            line-height: 1;
+        }
+
+        .brand-sub {
+            font-size: 0.8rem;
+            color: rgba(255,255,255,0.5);
+            font-weight: 400;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+
+        .model-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 100px;
+            padding: 5px 16px;
+            font-size: 0.72rem;
+            color: rgba(255,255,255,0.6);
+            backdrop-filter: blur(8px);
+            margin-top: 8px;
+        }
+        .model-tag span { color: var(--green); font-weight: 600; }
+
+        /* ── Ana alan ── */
+        main {
+            position: relative;
+            z-index: 5;
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 0 24px 60px;
+        }
+
+        /* ── Upload kartı ── */
+        .upload-card {
+            background: var(--glass);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 28px;
+            padding: 36px;
+            backdrop-filter: blur(16px);
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+        .upload-card:hover { transform: translateY(-2px); box-shadow: 0 24px 60px rgba(0,0,0,0.4); }
+
+        /* ── İki sütun düzeni ── */
+        .content-grid {
+            display: flex;
+            gap: 24px;
+            align-items: flex-start;
+        }
+        .content-left { flex: 0 0 430px; min-width: 0; }
+        .content-right { flex: 1; min-width: 0; }
+
+        /* Başlangıç durumu: tek kolon, ortalı, geniş */
+        .content-grid.grid-centered {
+            justify-content: center;
+        }
+        .content-grid.grid-centered .content-left {
+            flex: 0 0 min(640px, 100%);
+        }
+        .content-grid.grid-centered .content-right {
+            display: none;
+        }
+
+        @media (max-width: 800px) {
+            .content-grid { flex-direction: column; }
+            .content-left { flex: none; width: 100%; }
+        }
+
+        /* ── Drop zone ── */
+        #drop-zone {
+            border: 2.5px dashed rgba(255,255,255,0.2);
+            border-radius: 20px;
+            padding: 52px 24px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(.34,1.56,.64,1);
+            position: relative;
+            overflow: hidden;
+        }
+        #drop-zone.dragover {
+            border-color: var(--yellow);
+            background: rgba(255,227,71,0.06);
+            transform: scale(1.01);
+        }
+        #drop-zone:hover {
+            border-color: rgba(255,255,255,0.35);
+            background: rgba(255,255,255,0.03);
+        }
+
+        .drop-emoji { font-size: 3.5rem; margin-bottom: 12px; display: block; transition: transform 0.3s; }
+        #drop-zone:hover .drop-emoji { transform: scale(1.15) rotate(-8deg); }
+
+        .drop-title {
+            font-size: 1.2rem;
+            font-weight: 700;
+            margin-bottom: 6px;
+            color: #fff;
+        }
+        .drop-hint { font-size: 0.82rem; color: rgba(255,255,255,0.45); }
+        .drop-types {
+            display: inline-flex;
+            gap: 8px;
+            margin-top: 16px;
+        }
+        .type-pill {
+            background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 100px;
+            padding: 3px 10px;
+            font-size: 0.65rem;
+            font-weight: 600;
+            color: rgba(255,255,255,0.5);
+            letter-spacing: 1px;
+        }
+
+        #file-input { display: none; }
+
+        /* ── Önizleme ── */
+        #preview-wrap { display: none; position: relative; border-radius: 16px; overflow: hidden; }
+        #preview-img  { width: 100%; max-height: 300px; object-fit: cover; display: block; border-radius: 16px; }
+
+        /* Tarama efekti */
+        .scan-overlay {
+            position: absolute; inset: 0;
+            display: none;
+            border-radius: 16px;
+            overflow: hidden;
+            background: rgba(0,0,0,0.3);
+        }
+        .scan-bar {
+            position: absolute; left: 0; right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, transparent 0%, var(--green) 50%, transparent 100%);
+            box-shadow: 0 0 20px var(--green), 0 0 40px rgba(0,245,160,0.4);
+            animation: scanAnim 1.2s ease-in-out infinite;
+        }
+        @keyframes scanAnim {
+            0%   { top: 0; }
+            50%  { top: calc(100% - 3px); }
+            100% { top: 0; }
+        }
+        .scan-badge {
+            position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.7);
+            border: 1px solid rgba(0,245,160,0.4);
+            border-radius: 100px;
+            padding: 6px 20px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: var(--green);
+            letter-spacing: 3px;
+            animation: pulseBadge 1.2s ease-in-out infinite;
+        }
+        @keyframes pulseBadge { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+        .preview-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 12px;
+            font-size: 0.75rem;
+            color: rgba(255,255,255,0.4);
+        }
+        .change-btn {
+            background: none;
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 100px;
+            padding: 4px 14px;
+            font-size: 0.7rem;
+            color: rgba(255,255,255,0.5);
+            cursor: pointer;
+            font-family: 'Poppins', sans-serif;
+            transition: all 0.2s;
+        }
+        .change-btn:hover { border-color: rgba(255,255,255,0.3); color: #fff; }
+
+        /* ── ANA BUTON ── */
+        #predict-btn {
+            width: 100%;
+            margin-top: 20px;
+            padding: 18px;
+            border: none;
+            border-radius: 16px;
+            font-family: 'Poppins', sans-serif;
+            font-size: 1.05rem;
+            font-weight: 800;
+            letter-spacing: 0.5px;
+            cursor: pointer;
+            transition: all 0.25s cubic-bezier(.34,1.56,.64,1);
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(135deg, var(--pink), var(--purple), var(--blue));
+            background-size: 200%;
+            color: #fff;
+        }
+        #predict-btn::before {
+            content: '';
+            position: absolute; inset: 0;
+            background: linear-gradient(135deg, rgba(255,255,255,0.15), transparent);
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        #predict-btn:hover:not(:disabled) {
+            transform: translateY(-3px) scale(1.01);
+            box-shadow: 0 16px 40px rgba(255,60,172,0.4);
+        }
+        #predict-btn:hover:not(:disabled)::before { opacity: 1; }
+        #predict-btn:active:not(:disabled) { transform: scale(0.98); }
+        #predict-btn:disabled {
+            background: rgba(255,255,255,0.08);
+            color: rgba(255,255,255,0.3);
+            cursor: not-allowed;
+        }
+
+        /* ── Hata ── */
+        #error-msg {
+            display: none;
+            margin-top: 14px;
+            padding: 14px 18px;
+            background: rgba(255,80,80,0.1);
+            border: 1px solid rgba(255,80,80,0.25);
+            border-radius: 12px;
+            font-size: 0.82rem;
+            color: #ff8080;
+        }
+
+        /* ══════════════════════════════════════════════════
+           SONUÇ ALANI
+        ══════════════════════════════════════════════════ */
+
+        /* ── Boş durum ── */
+        #empty-state {
+            text-align: center;
+            padding: 56px 24px;
+            color: rgba(255,255,255,0.25);
+        }
+        .idle-emoji { font-size: 4rem; margin-bottom: 16px; display: block; opacity: 0.4; }
+        #empty-state p { font-size: 0.9rem; line-height: 1.6; }
+
+        /* ── Sonuç kartı ── */
+        #result-card {
+            display: none;
+            animation: popIn 0.5s cubic-bezier(.34,1.56,.64,1) forwards;
+        }
+        @keyframes popIn {
+            from { opacity:0; transform: scale(0.85) translateY(20px); }
+            to   { opacity:1; transform: scale(1) translateY(0); }
+        }
+
+        /* Büyük sınıf banner */
+        .result-banner {
+            border-radius: 24px;
+            padding: 36px;
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 16px;
+        }
+        .result-banner::before {
+            content: '';
+            position: absolute; inset: 0;
+            background: var(--banner-gradient);
+            opacity: 0.9;
+        }
+        .result-banner::after {
+            content: '';
+            position: absolute; inset: 0;
+            background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.04'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+        }
+
+        .banner-inner {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 24px;
+            flex-wrap: wrap;
+        }
+
+        .result-left { flex: 1; min-width: 0; }
+
+        .result-eyebrow {
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            color: rgba(255,255,255,0.65);
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .result-eyebrow::before {
+            content: '';
+            width: 20px; height: 2px;
+            background: rgba(255,255,255,0.5);
+            border-radius: 2px;
+        }
+
+        .result-class-name {
+            font-size: clamp(2.2rem, 5vw, 3.5rem);
+            font-weight: 900;
+            letter-spacing: -1.5px;
+            line-height: 1;
+            color: #fff;
+            text-shadow: 0 2px 20px rgba(0,0,0,0.3);
+            margin-bottom: 12px;
+        }
+
+        .result-chips {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .chip {
+            border-radius: 100px;
+            padding: 6px 16px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .chip-conf {
+            background: rgba(255,255,255,0.2);
+            backdrop-filter: blur(8px);
+            color: #fff;
+        }
+        .chip-id {
+            background: rgba(0,0,0,0.25);
+            backdrop-filter: blur(8px);
+            color: rgba(255,255,255,0.8);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .chip-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: var(--yellow);
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+        @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.6;transform:scale(0.85)} }
+
+        /* Güven göstergesi */
+        .confidence-gauge {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .gauge-ring {
+            position: relative;
+            width: 110px; height: 110px;
+        }
+        .gauge-ring svg { transform: rotate(-90deg); }
+        .gauge-track { fill: none; stroke: rgba(255,255,255,0.15); stroke-width: 7; }
+        .gauge-fill  {
+            fill: none;
+            stroke: #fff;
+            stroke-width: 7;
+            stroke-linecap: round;
+            stroke-dasharray: 264;
+            stroke-dashoffset: 264;
+            transition: stroke-dashoffset 1.4s cubic-bezier(.4,0,.2,1);
+            filter: drop-shadow(0 0 6px rgba(255,255,255,0.5));
+        }
+        .gauge-center {
+            position: absolute; inset: 0;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+        }
+        .gauge-pct { font-size: 1.05rem; font-weight: 900; color: #fff; line-height: 1; }
+        .gauge-label { font-size: 0.5rem; color: rgba(255,255,255,0.6); letter-spacing: 1.5px; text-transform: uppercase; }
+
+        /* ── Olasılık çubukları ── */
+        .prob-card {
+            background: var(--glass);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 20px;
+            padding: 24px 28px;
+            backdrop-filter: blur(12px);
+        }
+
+        .prob-heading {
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: rgba(255,255,255,0.35);
+            margin-bottom: 18px;
+        }
+
+        .prob-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .prob-row:last-child { margin-bottom: 0; }
+
+        .prob-emoji { font-size: 1.1rem; width: 26px; text-align: center; flex-shrink: 0; }
+
+        .prob-label {
+            width: 120px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: rgba(255,255,255,0.55);
+            flex-shrink: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .prob-label.winner { color: #fff; }
+
+        .prob-bar-bg {
+            flex: 1;
+            height: 10px;
+            background: rgba(255,255,255,0.07);
+            border-radius: 100px;
+            overflow: hidden;
+        }
+        .prob-bar-fill {
+            height: 100%;
+            border-radius: 100px;
+            width: 0;
+            transition: width 0.9s cubic-bezier(.4,0,.2,1);
+        }
+        .prob-bar-fill.winner-bar {
+            background: linear-gradient(90deg, var(--pink), var(--yellow));
+            box-shadow: 0 0 10px rgba(255,227,71,0.4);
+        }
+        .prob-bar-fill.other-bar { background: rgba(255,255,255,0.18); }
+
+        .prob-pct {
+            width: 40px;
+            text-align: right;
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: rgba(255,255,255,0.4);
+            flex-shrink: 0;
+        }
+        .prob-pct.winner { color: var(--yellow); }
+
+
+        /* ── Sınıf renkleri ── */
+        .color-suv     { --banner-gradient: linear-gradient(135deg, #f093fb, #f5576c); }
+        .color-van     { --banner-gradient: linear-gradient(135deg, #4facfe, #00f2fe); }
+        .color-station { --banner-gradient: linear-gradient(135deg, #43e97b, #38f9d7); }
+        .color-micro   { --banner-gradient: linear-gradient(135deg, #fa709a, #fee140); }
+        .color-acik    { --banner-gradient: linear-gradient(135deg, #ff6b35, #ffd700); }
+        .color-sedan   { --banner-gradient: linear-gradient(135deg, #a18cd1, #fbc2eb); }
+        .color-hatch   { --banner-gradient: linear-gradient(135deg, #fccb90, #d57eeb); }
+        .color-pickup  { --banner-gradient: linear-gradient(135deg, #43e97b, #0052d4); }
+
+        /* ── Footer ── */
+        footer {
+            text-align: center;
+            padding: 16px 24px 32px;
+            position: relative;
+            z-index: 5;
+            font-size: 0.72rem;
+            color: rgba(255,255,255,0.2);
+            letter-spacing: 1px;
+        }
+
+        /* ── Responsive ── */
+        @media (max-width: 600px) {
+            .banner-inner { flex-direction: column; }
+            .confidence-gauge { flex-direction: row; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- Arka plan hız çizgileri -->
+<div class="speed-bg" id="speed-bg"></div>
+
+<!-- Parlayan orb'lar -->
+<div class="floater" style="width:500px;height:500px;background:radial-gradient(circle,rgba(30,80,200,0.18),transparent 70%);top:-150px;right:-100px;animation-duration:8s;"></div>
+<div class="floater" style="width:400px;height:400px;background:radial-gradient(circle,rgba(15,100,220,0.14),transparent 70%);bottom:-100px;left:-80px;animation-duration:11s;animation-delay:-3s;"></div>
+<div class="floater" style="width:300px;height:300px;background:radial-gradient(circle,rgba(50,150,255,0.1),transparent 70%);top:40%;left:40%;animation-duration:9s;animation-delay:-6s;"></div>
+
+<!-- HEADER -->
+<header>
+    <div class="brand">
+        <span class="brand-icon">🚗</span>
+        <span class="brand-name">VROOM</span>
+    </div>
+    <div class="brand-sub">Araç Gövde Tipi Sınıflandırıcı</div>
+</header>
+
+<main>
+<div class="content-grid grid-centered">
+
+    <div class="content-left">
+    <!-- ── Upload Kartı ── -->
+    <div class="upload-card">
+
+        <div id="drop-zone">
+            <span class="drop-emoji">📸</span>
+            <div class="drop-title">Araç fotoğrafı yükle!</div>
+            <div class="drop-hint">Sürükle &amp; bırak ya da tıkla</div>
+            <div class="drop-types">
+                <span class="type-pill">JPG</span>
+                <span class="type-pill">PNG</span>
+                <span class="type-pill">WEBP</span>
+            </div>
+        </div>
+        <input type="file" id="file-input" accept="image/*">
+
+        <div id="preview-wrap">
+            <img id="preview-img" src="" alt="Yüklenen araç">
+            <div class="scan-overlay" id="scan-overlay">
+                <div class="scan-bar"></div>
+                <div class="scan-badge">⚡ TARANIIYOR</div>
+            </div>
+            <div class="preview-footer">
+                <span id="preview-file-name">—</span>
+                <button class="change-btn" id="change-btn">↩ Değiştir</button>
+            </div>
+        </div>
+
+        <div id="error-msg"></div>
+
+        <button id="predict-btn" disabled>🔍 &nbsp;SINIFLANDIR</button>
+    </div>
+    </div><!-- /content-left -->
+
+    <div class="content-right">
+    <!-- ── Sonuç Alanı ── -->
+    <div id="empty-state">
+        <span class="idle-emoji">🏁</span>
+        <p>Bir araç fotoğrafı yükle<br>ve butona bas!</p>
+    </div>
+
+    <div id="result-card">
+
+        <!-- Büyük banner -->
+        <div class="result-banner" id="result-banner">
+            <div class="banner-inner">
+                <div class="result-left">
+                    <div class="result-eyebrow">Tespit Edildi</div>
+                    <div class="result-class-name" id="result-name">SUV</div>
+                    <div class="result-chips">
+                        <div class="chip chip-conf">
+                            <div class="chip-dot"></div>
+                            <span id="chip-conf-text">%94.1 güven</span>
+                        </div>
+                        <div class="chip chip-id" id="chip-id">Sınıf #1</div>
+                    </div>
+                </div>
+                <div class="confidence-gauge">
+                    <div class="gauge-ring">
+                        <svg width="110" height="110" viewBox="0 0 110 110">
+                            <circle class="gauge-track" cx="55" cy="55" r="42"/>
+                            <circle class="gauge-fill" id="gauge-fill" cx="55" cy="55" r="42"/>
+                        </svg>
+                        <div class="gauge-center">
+                            <div class="gauge-pct" id="gauge-pct">0%</div>
+                            <div class="gauge-label">güven</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Olasılık tablosu -->
+        <div class="prob-card">
+            <div class="prob-heading">📊 &nbsp;Tüm Sınıf Olasılıkları</div>
+            <div id="prob-list"></div>
+        </div>
+
+    </div>
+    </div><!-- /content-right -->
+</div><!-- /content-grid -->
+</main>
+
+<footer>
+    SUV · VAN · STATION WAGON · MICRO · AÇIK TEKERLEKLİ · SEDAN · HATCHBACK · PICK-UP
+</footer>
+
+<script>
+    // ── Speed lines ──
+    const speedBg = document.getElementById('speed-bg');
+    for (let i = 0; i < 18; i++) {
+        const l = document.createElement('div');
+        l.className = 'speed-line';
+        const top  = Math.random() * 100;
+        const dur  = 4 + Math.random() * 8;
+        const w    = 30 + Math.random() * 60;
+        const del  = -Math.random() * dur;
+        l.style.cssText = `top:${top}%;width:${w}%;animation-duration:${dur}s;animation-delay:${del}s;opacity:${0.3+Math.random()*0.7}`;
+        speedBg.appendChild(l);
+    }
+
+    // ── Elementler ──
+    const dropZone    = document.getElementById('drop-zone');
+    const fileInput   = document.getElementById('file-input');
+    const previewWrap = document.getElementById('preview-wrap');
+    const previewImg  = document.getElementById('preview-img');
+    const prevName    = document.getElementById('preview-file-name');
+    const predictBtn  = document.getElementById('predict-btn');
+    const emptyState  = document.getElementById('empty-state');
+    const resultCard  = document.getElementById('result-card');
+    const scanOverlay = document.getElementById('scan-overlay');
+    const errorMsg    = document.getElementById('error-msg');
+    const changeBtn   = document.getElementById('change-btn');
+    const contentGrid = document.querySelector('.content-grid');
+
+    let selectedFile = null;
+
+    // ── Emoji haritası ──
+    const CLASS_EMOJIS = {
+        'SUV':              '🚙', 'Van':           '🚐',
+        'Station Wagon':    '🚗', 'Micro':         '🐾',
+        'Açık Tekerlekli':  '🏎️', 'Sedan':         '🚘',
+        'Hatchback':        '🚔', 'Pick-Up':       '🛻',
+    };
+
+    // ── Renk haritası ──
+    const CLASS_COLORS = {
+        'SUV':              'color-suv',   'Van':           'color-van',
+        'Station Wagon':    'color-station', 'Micro':        'color-micro',
+        'Açık Tekerlekli':  'color-acik',  'Sedan':         'color-sedan',
+        'Hatchback':        'color-hatch', 'Pick-Up':       'color-pickup',
+    };
+
+    // ── Sürükle & bırak ──
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', e => {
+        e.preventDefault();
+        dropZone.classList.remove('dragover');
+        const f = e.dataTransfer.files[0];
+        if (f && f.type.startsWith('image/')) handleFile(f);
+    });
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files[0]) handleFile(fileInput.files[0]);
+    });
+
+    changeBtn.addEventListener('click', () => {
+        previewWrap.style.display = 'none';
+        dropZone.style.display    = '';
+        selectedFile = null;
+        predictBtn.disabled = true;
+        predictBtn.innerHTML = '🔍 &nbsp;SINIFLANDIR';
+        resultCard.style.display  = 'none';
+        emptyState.style.display  = 'block';
+        contentGrid.classList.add('grid-centered');
+        hideError();
+    });
+
+    function handleFile(file) {
+        selectedFile = file;
+        const reader = new FileReader();
+        reader.onload = e => {
+            previewImg.src = e.target.result;
+            previewWrap.style.display = 'block';
+            dropZone.style.display    = 'none';
+            prevName.textContent = file.name;
+            predictBtn.disabled  = false;
+        };
+        reader.readAsDataURL(file);
+        resultCard.style.display = 'none';
+        emptyState.style.display = 'block';
+        hideError();
+    }
+
+    // ── Tahmin ──
+    predictBtn.addEventListener('click', async () => {
+        if (!selectedFile) return;
+
+        predictBtn.disabled  = true;
+        predictBtn.innerHTML = '⚡ &nbsp;Analiz ediliyor...';
+        scanOverlay.style.display = 'block';
+        resultCard.style.display  = 'none';
+        emptyState.style.display  = 'none';
+        hideError();
+
+        const formData = new FormData();
+        formData.append('image', selectedFile);
+
+        try {
+            const res  = await fetch('/predict', { method: 'POST', body: formData });
+            const data = await res.json();
+            scanOverlay.style.display = 'none';
+            if (data.error) { showError(data.error); return; }
+            showResult(data);
+        } catch (err) {
+            scanOverlay.style.display = 'none';
+            emptyState.style.display  = 'block';
+            showError('Sunucu bağlantısı kurulamadı. Flask uygulamasının çalıştığından emin olun.');
+        } finally {
+            predictBtn.disabled  = false;
+            predictBtn.innerHTML = '🔄 &nbsp;Tekrar Dene';
+        }
+    });
+
+    function showResult(data) {
+        emptyState.style.display = 'none';
+
+        const name = data.display_name;
+        const conf = data.confidence;
+        const cid  = data.class_id;
+
+        // Banner rengi
+        const banner = document.getElementById('result-banner');
+        banner.className = 'result-banner ' + (CLASS_COLORS[name] || 'color-sedan');
+
+        // İsim ve metrikler
+        document.getElementById('result-name').textContent    = name.toUpperCase();
+        document.getElementById('chip-conf-text').textContent = `%${conf} güven`;
+        document.getElementById('chip-id').textContent        = `Sınıf #${cid}`;
+        document.getElementById('gauge-pct').textContent      = `${conf}%`;
+
+        // Gauge animasyonu (r=35 → C = 2πr ≈ 220)
+        const circumference = 2 * Math.PI * 42;
+        const offset = circumference * (1 - conf / 100);
+        setTimeout(() => {
+            document.getElementById('gauge-fill').style.strokeDasharray  = circumference;
+            document.getElementById('gauge-fill').style.strokeDashoffset = offset;
+        }, 100);
+
+        // Olasılık listesi
+        const probList = document.getElementById('prob-list');
+        probList.innerHTML = '';
+        const sorted = Object.entries(data.probabilities).sort((a, b) => b[1] - a[1]);
+
+        sorted.forEach(([cls, pct], idx) => {
+            const isWinner = cls === name;
+            const emoji    = CLASS_EMOJIS[cls] || '🚗';
+            const row = document.createElement('div');
+            row.className = 'prob-row';
+            row.style.animationDelay = (idx * 0.06) + 's';
+            row.innerHTML = `
+                <span class="prob-emoji">${emoji}</span>
+                <span class="prob-label ${isWinner ? 'winner' : ''}">${cls}</span>
+                <div class="prob-bar-bg">
+                    <div class="prob-bar-fill ${isWinner ? 'winner-bar' : 'other-bar'}" data-pct="${pct}"></div>
+                </div>
+                <span class="prob-pct ${isWinner ? 'winner' : ''}">%${pct}</span>
+            `;
+            probList.appendChild(row);
+        });
+
+        contentGrid.classList.remove('grid-centered');
+        resultCard.style.display = 'block';
+
+        // Bar animasyonu
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.querySelectorAll('.prob-bar-fill').forEach(el => {
+                el.style.width = el.dataset.pct + '%';
+            });
+        }));
+
+    }
+
+    function showError(msg) {
+        errorMsg.innerHTML  = '😬 &nbsp;' + msg;
+        errorMsg.style.display = 'block';
+        emptyState.style.display = 'block';
+    }
+    function hideError() { errorMsg.style.display = 'none'; }
+</script>
+</body>
+</html>

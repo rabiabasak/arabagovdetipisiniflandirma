@@ -1,0 +1,41 @@
+# Veri seti ve model dosyaları
+dataset/
+raw_downloads/
+testdata/
+*.pth
+station_wagon_ek.zip
+micro_ek.zip
+
+# Kaggle kimlik bilgileri
+kaggle.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Notebook kontrol paneli
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tahmin çıktıları
+predictions.txt
+
+# Geçici dosyalar
+*.tmp
+*.log
+
+# Sanal ortam
+.venv/
+
+# Gemini
+.gemini/
